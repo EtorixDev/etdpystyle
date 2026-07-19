@@ -792,3 +792,137 @@ class Metadata({base}):
 '''
 
     assert doc_diagnostics(source, "ETD109") == []
+
+
+def test_wrapped_entries_and_nested_bullets_are_parsed_as_logical_lines() -> None:
+    source = '''\
+def configure(value: str) -> str:
+    """---
+    Configure a value.
+
+    #### Arguments
+    - value: `str` — The value to configure across a deliberately wrapped
+        description line.
+
+    #### Returns
+    - The configured value across another deliberately wrapped
+        description line.
+
+    #### Updates
+    - Update the configured value:
+        - Preserve nested details across a deliberately wrapped
+            description line.
+    """
+    return value
+'''
+
+    unpunctuated = source.replace('description line.\n    """', 'description line\n    """')
+    lazy = source.replace("        description line.\n\n    #### Returns", "    description line.\n\n    #### Returns")
+
+    assert doc_diagnostics(source, "ETD103") == []
+    assert [diagnostic.message for diagnostic in doc_diagnostics(unpunctuated, "ETD103")] == ["nested Updates bullets must end with punctuation."]
+    assert [diagnostic.message for diagnostic in doc_diagnostics(lazy, "ETD103")] == ["wrapped bullet continuations must be indented."]
+
+
+def test_orphaned_nested_bullets_and_malformed_logical_entries_are_rejected() -> None:
+    source = '''\
+def action() -> None:
+    """
+    Perform an action.
+
+    #### Arguments
+        - An orphaned nested bullet.
+    - malformed
+    """
+'''
+
+    assert [diagnostic.message for diagnostic in doc_diagnostics(source, "ETD103")] == ["invalid Arguments entry format.", "invalid Arguments entry format."]
+
+
+@pytest.mark.parametrize("base", ["Enum", "enum.IntFlag"])
+def test_enum_member_inventories_are_validated(base: str) -> None:
+    source = f'''\
+class State({base}):
+    """
+    Processing state.
+
+    #### Members
+    - `READY` — Processing can begin.
+    - `WAITING` — Processing is waiting.
+    """
+
+    READY = 1
+    WAITING: int = 2
+'''
+
+    mismatch = source.replace("- `WAITING` — Processing is waiting.\n", "- `OTHER` — Another state.\n")
+
+    assert doc_diagnostics(source, {"ETD103", "ETD110"}) == []
+    assert codes(mismatch, "ETD110") == ["ETD110"]
+
+
+def test_members_sections_are_rejected_on_non_enum_classes() -> None:
+    source = '''\
+class State:
+    """
+    Processing state.
+
+    #### Members
+    - `READY` — Processing can begin.
+    """
+
+    READY = 1
+'''
+
+    diagnostic = doc_diagnostics(source, "ETD110")[0]
+
+    assert diagnostic.message == "Members sections are only valid for enum classes."
+    assert doc_diagnostics('class State:\n    """Processing state."""\n', "ETD110") == []
+
+
+def test_dunder_callables_are_checked_but_initializers_and_private_callables_are_skipped() -> None:
+    source = '''\
+def __module_hook__() -> None:
+    pass
+
+def _private() -> None:
+    pass
+
+class Example:
+    """
+    An example.
+
+    #### Methods
+    - `run()` — Run the example.
+    """
+
+    def __init__(self) -> None:
+        pass
+
+    def __str__(self) -> str:
+        return "example"
+
+    def _private(self) -> None:
+        pass
+
+    def run(self) -> None:
+        """Run the example."""
+'''
+
+    diagnostics = doc_diagnostics(source, {"ETD101", "ETD108"})
+
+    assert [diagnostic.message for diagnostic in diagnostics] == ["public callable '__module_hook__' has no docstring.", "public callable '__str__' has no docstring."]
+
+
+def test_dunder_docstrings_receive_callable_validation() -> None:
+    source = '''\
+class Example:
+    """An example."""
+
+    def __call__(self, value: str) -> str:
+        """Call the example."""
+        value = value.strip()
+        return value
+'''
+
+    assert set(codes(source, {"ETD104", "ETD105"})) == {"ETD104", "ETD105"}

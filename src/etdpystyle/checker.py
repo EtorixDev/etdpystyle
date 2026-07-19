@@ -132,8 +132,8 @@ def check_source(source: str, *, path: str = "<string>", select: Iterable[str] |
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
     - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
-    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
-    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.
@@ -211,8 +211,8 @@ def check_file(path: str | Path, *, relative_to: str | Path | None = None, selec
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
     - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
-    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
-    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.
@@ -240,8 +240,8 @@ def check_paths(paths: Iterable[str | Path], *, relative_to: str | Path | None =
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
     - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
-    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
-    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for single-underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.

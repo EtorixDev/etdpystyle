@@ -23,8 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--select", action="append", help="Comma-separated rule codes to check. May be passed more than once. Defaults to all rules.")
     parser.add_argument("--short-function-lines", type=int, default=5, help="Maximum implementation lines which may use a one-line docstring. Set to 0 to disable the exemption. Defaults to 5.")
     parser.add_argument("--skip-private-files", action=argparse.BooleanOptionalAction, default=True, help="Skip docstring checks in single-underscore-prefixed files. Defaults to enabled.")
-    parser.add_argument("--skip-private-functions", action=argparse.BooleanOptionalAction, default=True, help="Skip docstring checks for underscore-prefixed functions and methods. Defaults to enabled.")
-    parser.add_argument("--skip-private-classes", action=argparse.BooleanOptionalAction, default=True, help="Skip docstring checks for underscore-prefixed classes. Defaults to enabled.")
+    parser.add_argument("--skip-private-functions", action=argparse.BooleanOptionalAction, default=True, help="Skip docstring checks for single-underscore-prefixed functions and methods. Defaults to enabled.")
+    parser.add_argument("--skip-private-classes", action=argparse.BooleanOptionalAction, default=True, help="Skip docstring checks for single-underscore-prefixed classes. Defaults to enabled.")
     parser.add_argument("--warnings-as-errors", action="store_true", help="Return a failing exit status when warnings are reported.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}", help="Show the installed version and exit.")
 

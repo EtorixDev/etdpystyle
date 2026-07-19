@@ -10,10 +10,11 @@ from typing import cast
 from .diagnostics import Severity, Violation
 
 _CALLABLE_SECTIONS = ("Arguments", "Returns", "Yields", "Updates", "Raises", "Example")
-_CLASS_SECTIONS = ("Attributes", "Properties", "Methods", "Raises", "Example")
+_CLASS_SECTIONS = ("Attributes", "Members", "Properties", "Methods", "Raises", "Example")
 _SECTION_PATTERN = re.compile(r"^#### (?P<name>[A-Za-z]+)$")
 _NAMED_ENTRY_PATTERN = re.compile(r"^- (?P<name>\*{0,2}[A-Za-z_]\w*): `(?P<type>[^`]+)` — (?P<description>.+)$")
 _METHOD_ENTRY_PATTERN = re.compile(r"^- `(?P<name>[A-Za-z_]\w*)\(\)` — (?P<description>.+)$")
+_MEMBER_ENTRY_PATTERN = re.compile(r"^- `(?P<name>[A-Za-z_]\w*)` — (?P<description>.+)$")
 _RETURN_ENTRY_PATTERN = re.compile(r"^- (?P<description>.+)$")
 _RAISE_ENTRY_PATTERN = re.compile(r"^- `(?P<name>[^`]+)` when (?P<description>.+)$")
 _UPDATE_ENTRY_PATTERN = re.compile(r"^- (?P<description>.+)$")
@@ -45,6 +46,13 @@ class _BodyFacts:
     helper_calls: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _LogicalEntry:
+    line: int
+    text: str
+    nested: tuple[tuple[int, str], ...]
+
+
 def _diagnostic(path: str, line: int, code: str, message: str, *, severity: Severity = Severity.ERROR) -> Violation:
     return Violation(path, line, code, message, severity)
 
@@ -53,6 +61,14 @@ def _is_private_file(path: str) -> bool:
     stem = Path(path).stem
 
     return stem.startswith("_") and not stem.startswith("__")
+
+
+def _is_dunder(name: str) -> bool:
+    return name.startswith("__") and name.endswith("__")
+
+
+def _is_private_name(name: str) -> bool:
+    return name.startswith("_") and not _is_dunder(name)
 
 
 def _docstring_expression(node: ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> ast.Expr | None:
@@ -158,9 +174,26 @@ def _ends_with_punctuation(value: str) -> bool:
     return value.rstrip().endswith((".", "!", "?", ":"))
 
 
-def _section_entries(section: _Section, pattern: re.Pattern[str], *, path: str, select: frozenset[str]) -> tuple[list[re.Match[str]], list[Violation]]:
-    entries: list[re.Match[str]] = []
-    diagnostics: list[Violation] = []
+def _logical_entries(section: _Section) -> tuple[list[_LogicalEntry], list[int], list[int]]:
+    entries: list[_LogicalEntry] = []
+    invalid_lines: list[int] = []
+    lazy_continuation_lines: list[int] = []
+    entry_line: int | None = None
+    entry_parts: list[str] = []
+    nested_parts: list[tuple[int, list[str]]] = []
+    active_nested: int | None = None
+
+    def finish_entry() -> None:
+        nonlocal entry_line, entry_parts, nested_parts, active_nested
+
+        if entry_line is not None:
+            nested = tuple((line, " ".join(parts)) for line, parts in nested_parts)
+            entries.append(_LogicalEntry(entry_line, " ".join(entry_parts), nested))
+
+        entry_line = None
+        entry_parts = []
+        nested_parts = []
+        active_nested = None
 
     for line_number, raw_line in section.content:
         line = raw_line.rstrip()
@@ -168,26 +201,76 @@ def _section_entries(section: _Section, pattern: re.Pattern[str], *, path: str, 
         if not line:
             continue
 
-        if line.startswith("    - "):
-            if "ETD103" in select and not _ends_with_punctuation(line):
-                diagnostics.append(_diagnostic(path, line_number, "ETD103", f"nested {section.name} bullets must end with punctuation."))
+        if line.startswith("- "):
+            finish_entry()
+            entry_line = line_number
+            entry_parts = [line]
 
             continue
 
-        match = pattern.fullmatch(line)
+        if line.startswith("    - "):
+            if entry_line is None:
+                invalid_lines.append(line_number)
+
+                continue
+
+            nested_parts.append((line_number, [line.strip()]))
+            active_nested = len(nested_parts) - 1
+
+            continue
+
+        if line[0].isspace() and entry_line is not None:
+            indentation = len(line) - len(line.lstrip())
+
+            if active_nested is not None and indentation >= 8:
+                nested_parts[active_nested][1].append(line.strip())
+            else:
+                entry_parts.append(line.strip())
+                active_nested = None
+
+            continue
+
+        if entry_line is not None:
+            entry_parts.append(line)
+            active_nested = None
+            lazy_continuation_lines.append(line_number)
+
+            continue
+
+        invalid_lines.append(line_number)
+
+    finish_entry()
+
+    return entries, invalid_lines, lazy_continuation_lines
+
+
+def _section_entries(section: _Section, pattern: re.Pattern[str], *, path: str, select: frozenset[str]) -> tuple[list[re.Match[str]], list[Violation]]:
+    entries: list[re.Match[str]] = []
+    diagnostics: list[Violation] = []
+    logical_entries, invalid_lines, lazy_continuation_lines = _logical_entries(section)
+
+    for entry in logical_entries:
+        match = pattern.fullmatch(entry.text)
 
         if match is None:
             if "ETD103" in select:
-                diagnostics.append(_diagnostic(path, line_number, "ETD103", f"invalid {section.name} entry format."))
+                diagnostics.append(_diagnostic(path, entry.line, "ETD103", f"invalid {section.name} entry format."))
 
             continue
 
         description = match.groupdict().get("description")
 
         if "ETD103" in select and description is not None and not _ends_with_punctuation(description):
-            diagnostics.append(_diagnostic(path, line_number, "ETD103", f"{section.name} descriptions must end with punctuation."))
+            diagnostics.append(_diagnostic(path, entry.line, "ETD103", f"{section.name} descriptions must end with punctuation."))
+
+        if "ETD103" in select:
+            diagnostics.extend(_diagnostic(path, line, "ETD103", f"nested {section.name} bullets must end with punctuation.") for line, text in entry.nested if not _ends_with_punctuation(text))
 
         entries.append(match)
+
+    if "ETD103" in select:
+        diagnostics.extend(_diagnostic(path, line, "ETD103", f"invalid {section.name} entry format.") for line in invalid_lines)
+        diagnostics.extend(_diagnostic(path, line, "ETD103", "wrapped bullet continuations must be indented.") for line in lazy_continuation_lines)
 
     return entries, diagnostics
 
@@ -216,6 +299,7 @@ def _validate_structure(parsed: _ParsedDocstring, node: ast.ClassDef | ast.Funct
     patterns = {
         "Arguments": _NAMED_ENTRY_PATTERN,
         "Attributes": _NAMED_ENTRY_PATTERN,
+        "Members": _MEMBER_ENTRY_PATTERN,
         "Properties": _NAMED_ENTRY_PATTERN,
         "Methods": _METHOD_ENTRY_PATTERN,
         "Returns": _RETURN_ENTRY_PATTERN,
@@ -420,13 +504,8 @@ def _section_names(parsed: _ParsedDocstring, section_name: str, pattern: re.Patt
     if section is None:
         return ()
 
-    names: list[str] = []
-
-    for _, line in section.content:
-        match = pattern.fullmatch(line.rstrip())
-
-        if match is not None and "name" in match.groupdict():
-            names.append(match.group("name"))
+    entries, _ = _section_entries(section, pattern, path="", select=frozenset())
+    names = [entry.group("name") for entry in entries if "name" in entry.groupdict()]
 
     return tuple(names)
 
@@ -494,12 +573,16 @@ def _is_property(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any((isinstance(decorator, ast.Name) and decorator.id == "property") or (isinstance(decorator, ast.Attribute) and decorator.attr in {"setter", "deleter"}) for decorator in node.decorator_list)
 
 
+def _checked_methods(node: ast.ClassDef, *, skip_private_functions: bool) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
+    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name != "__init__" and (not skip_private_functions or not _is_private_name(statement.name)) and not _is_property(statement))
+
+
 def _public_methods(node: ast.ClassDef, *, skip_private_functions: bool) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
-    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")) and not _is_property(statement))
+    return tuple(statement for statement in _checked_methods(node, skip_private_functions=skip_private_functions) if not _is_dunder(statement.name))
 
 
 def _public_properties(node: ast.ClassDef, *, skip_private_functions: bool) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
-    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")) and any(isinstance(decorator, ast.Name) and decorator.id == "property" for decorator in statement.decorator_list))
+    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not _is_private_name(statement.name)) and any(isinstance(decorator, ast.Name) and decorator.id == "property" for decorator in statement.decorator_list))
 
 
 def _deduplicate_names(nodes: tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]) -> tuple[str, ...]:
@@ -512,6 +595,24 @@ def _inventories_match(documented: tuple[str, ...], expected: tuple[str, ...]) -
 
 def _is_typed_dict(node: ast.ClassDef) -> bool:
     return any((isinstance(base, ast.Name) and base.id == "TypedDict") or (isinstance(base, ast.Attribute) and base.attr == "TypedDict") for base in node.bases)
+
+
+def _is_enum(node: ast.ClassDef) -> bool:
+    enum_bases = {"Enum", "Flag", "IntEnum", "IntFlag", "ReprEnum", "StrEnum"}
+
+    return any((isinstance(base, ast.Name) and base.id in enum_bases) or (isinstance(base, ast.Attribute) and base.attr in enum_bases) for base in node.bases)
+
+
+def _enum_members(node: ast.ClassDef) -> tuple[str, ...]:
+    members: list[str] = []
+
+    for statement in node.body:
+        if isinstance(statement, ast.Assign):
+            members.extend(target.id for target in statement.targets if isinstance(target, ast.Name) and not target.id.startswith("_"))
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None and isinstance(statement.target, ast.Name) and not statement.target.id.startswith("_"):
+            members.append(statement.target.id)
+
+    return tuple(dict.fromkeys(members))
 
 
 def _class_attributes(node: ast.ClassDef) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -574,6 +675,17 @@ def _validate_class(source: str, parsed: _ParsedDocstring, node: ast.ClassDef, *
         if not _inventories_match(documented_properties, expected_properties):
             diagnostics.append(_diagnostic(path, node.lineno, "ETD108", f"documented properties {documented_properties!r} do not match public properties {expected_properties!r}."))
 
+    documented_members = _section_names(parsed, "Members", _MEMBER_ENTRY_PATTERN)
+
+    if "ETD110" in select:
+        if not _is_enum(node) and "Members" in parsed.sections:
+            diagnostics.append(_diagnostic(path, parsed.sections["Members"].line, "ETD110", "Members sections are only valid for enum classes."))
+        elif _is_enum(node):
+            expected_members = _enum_members(node)
+
+            if not _inventories_match(documented_members, expected_members):
+                diagnostics.append(_diagnostic(path, node.lineno, "ETD110", f"documented members {documented_members!r} do not match public enum members {expected_members!r}."))
+
     declared_attributes, inferred_attributes = _class_attributes(node)
     expected_attributes = tuple(dict.fromkeys((*declared_attributes, *inferred_attributes)))
     documented_attributes = _section_names(parsed, "Attributes", _NAMED_ENTRY_PATTERN)
@@ -631,7 +743,7 @@ def _analyze_class(source: str, node: ast.ClassDef, *, path: str, select: frozen
 
     mutation_summaries = _mutation_summaries(node)
 
-    for method in _public_methods(node, skip_private_functions=skip_private_functions):
+    for method in _checked_methods(node, skip_private_functions=skip_private_functions):
         diagnostics.extend(_analyze_callable(source, method, path=path, select=select, method=True, short_function_lines=short_function_lines, mutations=mutation_summaries.get(method.name)))
 
     for property_node in _public_properties(node, skip_private_functions=skip_private_functions):
@@ -651,8 +763,8 @@ def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozen
     - select: `frozenset[str]` — The selected rule codes.
     - short_function_lines: `int` — The maximum implementation lines which may omit multiline documentation sections.
     - skip_private_files: `bool` — Whether to skip docstring checks in single-underscore-prefixed files.
-    - skip_private_functions: `bool` — Whether to skip docstring checks for underscore-prefixed functions and methods.
-    - skip_private_classes: `bool` — Whether to skip docstring checks for underscore-prefixed classes.
+    - skip_private_functions: `bool` — Whether to skip docstring checks for single-underscore-prefixed functions and methods.
+    - skip_private_classes: `bool` — Whether to skip docstring checks for single-underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected documentation diagnostics.
@@ -664,9 +776,9 @@ def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozen
         return diagnostics
 
     for statement in tree.body:
-        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")):
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not _is_private_name(statement.name)):
             diagnostics.extend(_analyze_callable(source, statement, path=path, select=select, method=False, short_function_lines=short_function_lines))
-        elif isinstance(statement, ast.ClassDef) and (not skip_private_classes or not statement.name.startswith("_")):
+        elif isinstance(statement, ast.ClassDef) and (not skip_private_classes or not _is_private_name(statement.name)):
             diagnostics.extend(_analyze_class(source, statement, path=path, select=select, short_function_lines=short_function_lines, skip_private_functions=skip_private_functions))
 
     return sorted(diagnostics, key=lambda diagnostic: (diagnostic.line, diagnostic.code, diagnostic.message))

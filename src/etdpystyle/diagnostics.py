@@ -5,12 +5,18 @@ from dataclasses import dataclass
 from enum import Enum
 
 SPACING_RULES = frozenset({"ETD001", "ETD002", "ETD003"})
-DOCSTRING_RULES = frozenset({"ETD101", "ETD102", "ETD103", "ETD104", "ETD105", "ETD106", "ETD107", "ETD108", "ETD109"})
+DOCSTRING_RULES = frozenset({"ETD101", "ETD102", "ETD103", "ETD104", "ETD105", "ETD106", "ETD107", "ETD108", "ETD109", "ETD110"})
 ALL_RULES = SPACING_RULES | DOCSTRING_RULES
 
 
 class Severity(str, Enum):
-    """Diagnostic severity."""
+    """
+    Diagnostic severity.
+
+    #### Members
+    - `ERROR` — A diagnostic which fails the check.
+    - `WARNING` — A diagnostic which draws attention without failing the check.
+    """
 
     ERROR = "error"
     WARNING = "warning"
@@ -36,6 +42,8 @@ class Violation:
     severity: Severity = Severity.ERROR
 
     def __str__(self) -> str:
+        """Format the diagnostic for display."""
+
         prefix = "warning " if self.severity is Severity.WARNING else ""
 
         return f"{self.path}:{self.line}: {prefix}{self.code} {self.message}"
