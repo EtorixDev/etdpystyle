@@ -87,8 +87,8 @@ def _check_spacing(source: str, tree: ast.Module, *, path: str, select: frozense
                 right_start = _statement_start_line(right)
                 blank_line_count = sum(not line.strip() for line in lines[left_end : right_start - 1])
 
-                if "ETD003" in select and within_function and blank_line_count > 1:
-                    violations.append(Violation(path, right_start, "ETD003", _statement_pair_message(left, right, f"expected at most one empty line; found {blank_line_count}")))
+                if "ETD002" in select and within_function and blank_line_count > 1:
+                    violations.append(Violation(path, right_start, "ETD002", _statement_pair_message(left, right, f"expected at most one empty line; found {blank_line_count}")))
 
                     continue
 
@@ -112,12 +112,6 @@ def _check_spacing(source: str, tree: ast.Module, *, path: str, select: frozense
                     violations.append(Violation(path, right_start, "ETD001", _statement_pair_message(left, right, "expected an empty line")))
 
                     continue
-
-                both_statements_are_one_line = left_end == _statement_start_line(left) and (right.end_lineno or right.lineno) == right_start
-                blank_line_is_unnecessary = both_statements_are_one_line or consecutive_asserts
-
-                if "ETD002" in select and within_function and blank_line_count == 1 and blank_line_is_unnecessary and not requires_blank_line and not left_is_docstring:
-                    violations.append(Violation(path, right_start, "ETD002", _statement_pair_message(left, right, "unexpected empty line")))
 
     return sorted(violations, key=lambda violation: (violation.line, violation.code))
 

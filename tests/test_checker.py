@@ -80,7 +80,7 @@ next_value = 1
     assert check_spacing(source)[0].line == 5
 
 
-def test_etd002_rejects_one_empty_line_between_one_line_statements_in_functions() -> None:
+def test_etd002_allows_one_empty_line_between_statements_in_functions() -> None:
     source = """\
 def example() -> None:
     first = 1
@@ -88,21 +88,14 @@ def example() -> None:
     second = 2
 """
 
-    assert check_spacing(source) == [
-        Violation(
-            "<string>",
-            4,
-            "ETD002",
-            "unexpected empty line between Assign ending at line 2 and Assign",
-        )
-    ]
+    assert check_spacing(source) == []
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        "first = 1\n\nsecond = 2\n",
-        "class Example:\n    first = 1\n\n    second = 2\n",
+        "first = 1\n\n\nsecond = 2\n",
+        "class Example:\n    first = 1\n\n\n    second = 2\n",
     ],
 )
 def test_etd002_does_not_apply_outside_functions(source: str) -> None:
@@ -115,13 +108,14 @@ def example(condition: bool) -> None:
     if condition:
         first = 1
 
+
         second = 2
 """
 
     assert check_spacing(source)[0].code == "ETD002"
 
 
-def test_etd003_supersedes_etd002_for_multiple_empty_lines_in_functions() -> None:
+def test_etd002_rejects_multiple_empty_lines_in_functions() -> None:
     source = """\
 def example() -> None:
     first = 1
@@ -132,19 +126,8 @@ def example() -> None:
 
     violations = check_spacing(source)
 
-    assert [violation.code for violation in violations] == ["ETD003"]
+    assert [violation.code for violation in violations] == ["ETD002"]
     assert "found 2" in violations[0].message
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "first = 1\n\n\nsecond = 2\n",
-        "class Example:\n    first = 1\n\n\n    second = 2\n",
-    ],
-)
-def test_etd003_does_not_apply_outside_functions(source: str) -> None:
-    assert check_spacing(source) == []
 
 
 def test_final_returns_require_one_empty_line_after_preceding_logic() -> None:
@@ -218,7 +201,7 @@ def test_docstring_spacing_uses_the_same_content_rule_for_modules_and_classes() 
     assert check_spacing(class_body)[0].code == "ETD001"
 
 
-def test_multiple_empty_lines_after_a_function_docstring_are_etd003() -> None:
+def test_multiple_empty_lines_after_a_function_docstring_are_etd002() -> None:
     source = """\
 def example() -> int:
     \"\"\"Docs.\"\"\"
@@ -227,7 +210,7 @@ def example() -> int:
     return 1
 """
 
-    assert [violation.code for violation in check_spacing(source)] == ["ETD003"]
+    assert [violation.code for violation in check_spacing(source)] == ["ETD002"]
 
 
 def test_assertion_runs_require_boundaries_from_other_statements() -> None:
@@ -253,7 +236,7 @@ def example() -> None:
     assert check_spacing(valid) == []
 
 
-def test_consecutive_assertions_stay_grouped_even_when_one_is_multiline() -> None:
+def test_consecutive_assertions_may_be_flush_or_separated() -> None:
     flush = """\
 def example(value: int) -> None:
     assert (
@@ -272,7 +255,7 @@ def example(value: int) -> None:
 """
 
     assert check_spacing(flush) == []
-    assert [violation.code for violation in check_spacing(separated)] == ["ETD002"]
+    assert check_spacing(separated) == []
 
 
 def test_an_assertion_that_is_the_only_statement_in_its_block_can_be_flush() -> None:

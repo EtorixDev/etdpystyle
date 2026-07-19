@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 
-SPACING_RULES = frozenset({"ETD001", "ETD002", "ETD003"})
+SPACING_RULES = frozenset({"ETD001", "ETD002"})
 DOCSTRING_RULES = frozenset({"ETD101", "ETD102", "ETD103", "ETD104", "ETD105", "ETD106", "ETD107", "ETD108", "ETD109", "ETD110"})
 ALL_RULES = SPACING_RULES | DOCSTRING_RULES
 

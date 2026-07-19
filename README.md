@@ -9,10 +9,9 @@ With no `--select` option, every rule is enabled. Pass `--select ETD001,ETD103` 
 ### Statement Spacing
 
 - `ETD001` reports a missing required empty line. A separator is required around multiline statements, between adjacent `if` statements, before terminal control-flow statements after other logic, after multiline-content docstrings, and at assertion-group boundaries.
-- `ETD002` reports one unnecessary empty line between one-line statements inside a function.
-- `ETD003` reports multiple empty lines between adjacent statements inside a function.
+- `ETD002` reports multiple empty lines between adjacent statements inside a function.
 
-Consecutive imports and consecutive assertions may remain grouped. Top-level and class-body spacing is unaffected by `ETD002` and `ETD003`.
+Single empty lines may separate logical groups of statements. Consecutive imports and consecutive assertions may remain grouped. Top-level and class-body spacing is unaffected by `ETD002`.
 
 ### Docstrings
 
@@ -76,7 +75,7 @@ Warnings are printed but do not fail the command by default. Pass `--warnings-as
 from etdpystyle import Severity, check_paths, check_source
 
 diagnostics = check_paths(["src", "tests"], short_function_lines=5)
-spacing = check_source("value = 1\n", path="example.py", select="ETD001,ETD002,ETD003")
+spacing = check_source("value = 1\n", path="example.py", select="ETD001,ETD002")
 errors = [diagnostic for diagnostic in diagnostics if diagnostic.severity is Severity.ERROR]
 ```
 
