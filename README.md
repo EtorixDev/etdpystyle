@@ -16,7 +16,7 @@ Consecutive imports and consecutive assertions may remain grouped. Top-level and
 
 ### Docstrings
 
-Docstring rules inspect public module-level functions, classes, and direct public class members. Names beginning with `_` are exempt. Missing docstrings and uncertain inferences are warnings. Deterministic format or inventory mismatches are errors.
+Docstring rules inspect public module-level functions, classes, and direct public class members. Single-underscore-prefixed files and underscore-prefixed functions, methods, and classes are skipped by default. Dunder files such as `__init__.py` and `__main__.py` are not private files. Missing docstrings and uncertain inferences are warnings. Deterministic format or inventory mismatches are errors.
 
 - `ETD101` warns when a public callable or class has no docstring.
 - `ETD102` enforces multiline docstring framing. The `---` marker is required when an `Arguments` or `Attributes` section exists and optional otherwise. When present, it must immediately follow the opening `"""`. Without it, the opening delimiter remains alone and the description begins on the next line.
@@ -25,8 +25,8 @@ Docstring rules inspect public module-level functions, classes, and direct publi
 - `ETD105` requires `Returns` or `Yields` when a value return or generator can be detected.
 - `ETD106` warns when explicit `raise` statements are not covered by `Raises`.
 - `ETD107` warns when detected `self` or `cls` mutation is not covered by `Updates`.
-- `ETD108` requires a class's `Methods` and `Properties` inventories to match its public members.
-- `ETD109` requires declared public class attributes to match `Attributes`. Attributes inferred only from assignments produce warnings.
+- `ETD108` requires a class's `Methods` and `Properties` inventories to contain its public members. Documentation order may differ from source order, but duplicates, missing entries, and extra entries are rejected.
+- `ETD109` requires declared public class attributes to match `Attributes`. Attributes inferred only from assignments produce warnings. `TypedDict` keys are excluded because they are mapping keys rather than runtime attributes.
 
 Callable sections use this order when present: `Arguments`, `Returns`, `Yields`, `Updates`, `Raises`, `Example`. Class sections use: `Attributes`, `Properties`, `Methods`, `Raises`, `Example`.
 
@@ -64,6 +64,8 @@ etdpystyle src tests scripts
 With no paths, `etdpystyle` checks the current directory recursively. It skips common generated or dependency directories such as `.git`, `.venv`, `.ruff_cache`, `build`, and `dist`.
 
 Use `--short-function-lines N` to configure the short-function limit for a command.
+
+Use `--no-skip-private-files`, `--no-skip-private-functions`, or `--no-skip-private-classes` to include a normally skipped category. Each setting is also available through the Python API as a Boolean keyword argument and defaults to `True`.
 
 Warnings are printed but do not fail the command by default. Pass `--warnings-as-errors` to make them fail. Exit status `0` means the check passed, `1` means a failing diagnostic was found, and `2` means invalid input prevented the check.
 

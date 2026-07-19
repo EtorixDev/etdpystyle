@@ -65,6 +65,26 @@ def test_cli_rejects_negative_short_function_thresholds(tmp_path: Path, capsys: 
     assert "short_function_lines must be greater than or equal to zero." in capsys.readouterr().err
 
 
+def test_cli_private_skip_settings_can_be_disabled(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    private_file = tmp_path / "_module.py"
+    private_file.write_text("def public() -> None:\n    pass\n", encoding="utf-8")
+
+    assert cli.main([str(private_file), "--select", "ETD101"]) == 0
+    assert capsys.readouterr().out == ""
+    assert cli.main([str(private_file), "--select", "ETD101", "--no-skip-private-files"]) == 0
+    assert "public callable 'public'" in capsys.readouterr().out
+
+    source = tmp_path / "module.py"
+    source.write_text("def _private() -> None:\n    pass\n\nclass _Private:\n    pass\n", encoding="utf-8")
+
+    assert cli.main([str(source), "--select", "ETD101", "--no-skip-private-functions", "--no-skip-private-classes"]) == 0
+
+    output = capsys.readouterr().out
+
+    assert "public callable '_private'" in output
+    assert "public class '_Private'" in output
+
+
 @pytest.mark.parametrize("name", ["missing.py", "invalid.py"])
 def test_cli_reports_input_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
     source = tmp_path / name

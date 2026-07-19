@@ -122,7 +122,7 @@ def _check_spacing(source: str, tree: ast.Module, *, path: str, select: frozense
     return sorted(violations, key=lambda violation: (violation.line, violation.code))
 
 
-def check_source(source: str, *, path: str = "<string>", select: Iterable[str] | str | None = None, short_function_lines: int = 5) -> list[Violation]:
+def check_source(source: str, *, path: str = "<string>", select: Iterable[str] | str | None = None, short_function_lines: int = 5, skip_private_files: bool = True, skip_private_functions: bool = True, skip_private_classes: bool = True) -> list[Violation]:
     """---
     Check Python source against the selected rules.
 
@@ -131,6 +131,9 @@ def check_source(source: str, *, path: str = "<string>", select: Iterable[str] |
     - path: `str = "<string>"` — The displayed source path.
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
+    - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.
@@ -144,7 +147,7 @@ def check_source(source: str, *, path: str = "<string>", select: Iterable[str] |
     selected = normalise_select(select)
     tree = ast.parse(source, filename=path)
     violations = _check_spacing(source, tree, path=path, select=selected & SPACING_RULES)
-    violations.extend(check_docstrings(source, tree, path=path, select=selected, short_function_lines=short_function_lines))
+    violations.extend(check_docstrings(source, tree, path=path, select=selected, short_function_lines=short_function_lines, skip_private_files=skip_private_files, skip_private_functions=skip_private_functions, skip_private_classes=skip_private_classes))
 
     return sorted(violations, key=lambda violation: (violation.line, violation.code, violation.message))
 
@@ -198,7 +201,7 @@ def iter_python_files(paths: Iterable[str | Path]) -> list[Path]:
     return sorted(files.values(), key=lambda path: str(path))
 
 
-def check_file(path: str | Path, *, relative_to: str | Path | None = None, select: Iterable[str] | str | None = None, short_function_lines: int = 5) -> list[Violation]:
+def check_file(path: str | Path, *, relative_to: str | Path | None = None, select: Iterable[str] | str | None = None, short_function_lines: int = 5, skip_private_files: bool = True, skip_private_functions: bool = True, skip_private_classes: bool = True) -> list[Violation]:
     """---
     Check one Python file against the selected rules.
 
@@ -207,6 +210,9 @@ def check_file(path: str | Path, *, relative_to: str | Path | None = None, selec
     - relative_to: `str | Path | None = None` — The root used to display a relative path.
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
+    - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.
@@ -221,10 +227,10 @@ def check_file(path: str | Path, *, relative_to: str | Path | None = None, selec
     display_root = Path.cwd() if relative_to is None else Path(relative_to)
     display_path = _display_path(file_path, relative_to=display_root)
 
-    return check_source(file_path.read_text(), path=display_path, select=select, short_function_lines=short_function_lines)
+    return check_source(file_path.read_text(), path=display_path, select=select, short_function_lines=short_function_lines, skip_private_files=skip_private_files, skip_private_functions=skip_private_functions, skip_private_classes=skip_private_classes)
 
 
-def check_paths(paths: Iterable[str | Path], *, relative_to: str | Path | None = None, select: Iterable[str] | str | None = None, short_function_lines: int = 5) -> list[Violation]:
+def check_paths(paths: Iterable[str | Path], *, relative_to: str | Path | None = None, select: Iterable[str] | str | None = None, short_function_lines: int = 5, skip_private_files: bool = True, skip_private_functions: bool = True, skip_private_classes: bool = True) -> list[Violation]:
     """---
     Check all Python files found at the supplied paths.
 
@@ -233,6 +239,9 @@ def check_paths(paths: Iterable[str | Path], *, relative_to: str | Path | None =
     - relative_to: `str | Path | None = None` — The root used to display relative paths.
     - select: `Iterable[str] | str | None = None` — The selected rule codes. If `None`, all rules are selected.
     - short_function_lines: `int = 5` — The maximum implementation lines which may use a one-line docstring. Set to `0` to disable the exemption.
+    - skip_private_files: `bool = True` — Whether to skip docstring checks in single-underscore-prefixed files.
+    - skip_private_functions: `bool = True` — Whether to skip docstring checks for underscore-prefixed functions and methods.
+    - skip_private_classes: `bool = True` — Whether to skip docstring checks for underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected style diagnostics.
@@ -246,6 +255,6 @@ def check_paths(paths: Iterable[str | Path], *, relative_to: str | Path | None =
     display_root = Path.cwd() if relative_to is None else Path(relative_to)
     _validate_short_function_lines(short_function_lines)
     selected = normalise_select(select)
-    violations = [violation for path in iter_python_files(paths) for violation in check_file(path, relative_to=display_root, select=selected, short_function_lines=short_function_lines)]
+    violations = [violation for path in iter_python_files(paths) for violation in check_file(path, relative_to=display_root, select=selected, short_function_lines=short_function_lines, skip_private_files=skip_private_files, skip_private_functions=skip_private_functions, skip_private_classes=skip_private_classes)]
 
     return sorted(violations, key=lambda violation: (violation.path, violation.line, violation.code, violation.message))

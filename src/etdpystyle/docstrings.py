@@ -4,6 +4,7 @@ import ast
 import inspect
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 from .diagnostics import Severity, Violation
@@ -40,12 +41,18 @@ class _BodyFacts:
     yields_value: bool
     raised: frozenset[str]
     has_unknown_raise: bool
-    mutations: frozenset[str]
-    helper_calls: frozenset[str]
+    mutations: tuple[str, ...]
+    helper_calls: tuple[str, ...]
 
 
 def _diagnostic(path: str, line: int, code: str, message: str, *, severity: Severity = Severity.ERROR) -> Violation:
     return Violation(path, line, code, message, severity)
+
+
+def _is_private_file(path: str) -> bool:
+    stem = Path(path).stem
+
+    return stem.startswith("_") and not stem.startswith("__")
 
 
 def _docstring_expression(node: ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> ast.Expr | None:
@@ -359,8 +366,8 @@ def _body_facts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> _BodyFacts:
     yields_value = False
     raised: set[str] = set()
     has_unknown_raise = False
-    mutations: set[str] = set()
-    helper_calls: set[str] = set()
+    mutations: dict[str, None] = {}
+    helper_calls: dict[str, None] = {}
 
     for child in _iter_body_nodes(node.body):
         if isinstance(child, ast.Return) and child.value is not None:
@@ -375,28 +382,36 @@ def _body_facts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> _BodyFacts:
             else:
                 raised.add(name)
         elif isinstance(child, ast.Assign):
-            mutations.update(filter(None, (_attribute_target(target) for target in child.targets)))
+            for target in child.targets:
+                mutation = _attribute_target(target)
+
+                if mutation is not None:
+                    mutations.setdefault(mutation, None)
         elif isinstance(child, ast.AnnAssign | ast.AugAssign):
             target = _attribute_target(child.target)
 
             if target is not None:
-                mutations.add(target)
+                mutations.setdefault(target, None)
         elif isinstance(child, ast.Delete):
-            mutations.update(filter(None, (_attribute_target(target) for target in child.targets)))
+            for target in child.targets:
+                mutation = _attribute_target(target)
+
+                if mutation is not None:
+                    mutations.setdefault(mutation, None)
         elif isinstance(child, ast.Call):
             function = child.func
 
             if isinstance(function, ast.Name) and function.id == "setattr" and len(child.args) >= 2 and isinstance(child.args[0], ast.Name) and child.args[0].id in {"self", "cls"} and isinstance(child.args[1], ast.Constant) and isinstance(child.args[1].value, str):
-                mutations.add(f"{child.args[0].id}.{child.args[1].value}")
+                mutations.setdefault(f"{child.args[0].id}.{child.args[1].value}", None)
             elif isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name) and function.value.id in {"self", "cls"}:
-                helper_calls.add(function.attr)
+                helper_calls.setdefault(function.attr, None)
             elif isinstance(function, ast.Attribute) and function.attr in _MUTATOR_NAMES:
                 target = _attribute_target(function.value)
 
                 if target is not None:
-                    mutations.add(target)
+                    mutations.setdefault(target, None)
 
-    return _BodyFacts(returns_value, yields_value, frozenset(raised), has_unknown_raise, frozenset(mutations), frozenset(helper_calls))
+    return _BodyFacts(returns_value, yields_value, frozenset(raised), has_unknown_raise, tuple(mutations), tuple(helper_calls))
 
 
 def _section_names(parsed: _ParsedDocstring, section_name: str, pattern: re.Pattern[str]) -> tuple[str, ...]:
@@ -416,7 +431,7 @@ def _section_names(parsed: _ParsedDocstring, section_name: str, pattern: re.Patt
     return tuple(names)
 
 
-def _validate_callable(parsed: _ParsedDocstring, node: ast.FunctionDef | ast.AsyncFunctionDef, *, path: str, select: frozenset[str], method: bool, short: bool, mutations: frozenset[str] | None = None) -> list[Violation]:
+def _validate_callable(parsed: _ParsedDocstring, node: ast.FunctionDef | ast.AsyncFunctionDef, *, path: str, select: frozenset[str], method: bool, short: bool, mutations: tuple[str, ...] | None = None) -> list[Violation]:
     diagnostics: list[Violation] = []
     parameters = _parameter_names(node, method=method)
     documented_parameters = _section_names(parsed, "Arguments", _NAMED_ENTRY_PATTERN)
@@ -470,7 +485,7 @@ def _validate_callable(parsed: _ParsedDocstring, node: ast.FunctionDef | ast.Asy
     effective_mutations = facts.mutations if mutations is None else mutations
 
     if "ETD107" in select and method and not short and effective_mutations and "Updates" not in parsed.sections:
-        diagnostics.append(_diagnostic(path, node.lineno, "ETD107", f"a state-mutating method should include an Updates section ({', '.join(sorted(effective_mutations))}).", severity=Severity.WARNING))
+        diagnostics.append(_diagnostic(path, node.lineno, "ETD107", f"a state-mutating method should include an Updates section ({', '.join(effective_mutations)}).", severity=Severity.WARNING))
 
     return diagnostics
 
@@ -479,16 +494,24 @@ def _is_property(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any((isinstance(decorator, ast.Name) and decorator.id == "property") or (isinstance(decorator, ast.Attribute) and decorator.attr in {"setter", "deleter"}) for decorator in node.decorator_list)
 
 
-def _public_methods(node: ast.ClassDef) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
-    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and not statement.name.startswith("_") and not _is_property(statement))
+def _public_methods(node: ast.ClassDef, *, skip_private_functions: bool) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
+    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")) and not _is_property(statement))
 
 
-def _public_properties(node: ast.ClassDef) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
-    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and not statement.name.startswith("_") and any(isinstance(decorator, ast.Name) and decorator.id == "property" for decorator in statement.decorator_list))
+def _public_properties(node: ast.ClassDef, *, skip_private_functions: bool) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
+    return tuple(statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")) and any(isinstance(decorator, ast.Name) and decorator.id == "property" for decorator in statement.decorator_list))
 
 
 def _deduplicate_names(nodes: tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(node.name for node in nodes))
+
+
+def _inventories_match(documented: tuple[str, ...], expected: tuple[str, ...]) -> bool:
+    return len(documented) == len(expected) and set(documented) == set(expected)
+
+
+def _is_typed_dict(node: ast.ClassDef) -> bool:
+    return any((isinstance(base, ast.Name) and base.id == "TypedDict") or (isinstance(base, ast.Attribute) and base.attr == "TypedDict") for base in node.bases)
 
 
 def _class_attributes(node: ast.ClassDef) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -512,52 +535,50 @@ def _class_attributes(node: ast.ClassDef) -> tuple[tuple[str, ...], tuple[str, .
     return tuple(dict.fromkeys(declared)), tuple(dict.fromkeys(inferred))
 
 
-def _mutation_summaries(node: ast.ClassDef) -> dict[str, frozenset[str]]:
+def _mutation_summaries(node: ast.ClassDef) -> dict[str, tuple[str, ...]]:
     methods = {statement.name: statement for statement in node.body if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)}
     facts = {name: _body_facts(method) for name, method in methods.items()}
-    summaries = {name: set(method_facts.mutations) for name, method_facts in facts.items()}
+    summaries = {name: dict.fromkeys(method_facts.mutations) for name, method_facts in facts.items()}
     changed = True
 
     while changed:
         changed = False
 
         for name, method_facts in facts.items():
-            inherited: set[str] = set()
+            combined = summaries[name].copy()
 
             for called in method_facts.helper_calls:
                 if called in summaries:
-                    inherited.update(summaries[called])
-
-            combined = summaries[name] | inherited
+                    combined.update(summaries[called])
 
             if combined != summaries[name]:
                 summaries[name] = combined
                 changed = True
 
-    return {name: frozenset(mutations) for name, mutations in summaries.items()}
+    return {name: tuple(mutations) for name, mutations in summaries.items()}
 
 
-def _validate_class(source: str, parsed: _ParsedDocstring, node: ast.ClassDef, *, path: str, select: frozenset[str], short_function_lines: int) -> list[Violation]:
+def _validate_class(source: str, parsed: _ParsedDocstring, node: ast.ClassDef, *, path: str, select: frozenset[str], short_function_lines: int, skip_private_functions: bool) -> list[Violation]:
     diagnostics: list[Violation] = []
-    methods = _public_methods(node)
-    properties = _public_properties(node)
+    methods = _public_methods(node, skip_private_functions=skip_private_functions)
+    properties = _public_properties(node, skip_private_functions=skip_private_functions)
     expected_methods = _deduplicate_names(methods)
     expected_properties = _deduplicate_names(properties)
     documented_methods = _section_names(parsed, "Methods", _METHOD_ENTRY_PATTERN)
     documented_properties = _section_names(parsed, "Properties", _NAMED_ENTRY_PATTERN)
 
     if "ETD108" in select:
-        if documented_methods != expected_methods:
+        if not _inventories_match(documented_methods, expected_methods):
             diagnostics.append(_diagnostic(path, node.lineno, "ETD108", f"documented methods {documented_methods!r} do not match public methods {expected_methods!r}."))
 
-        if documented_properties != expected_properties:
+        if not _inventories_match(documented_properties, expected_properties):
             diagnostics.append(_diagnostic(path, node.lineno, "ETD108", f"documented properties {documented_properties!r} do not match public properties {expected_properties!r}."))
 
     declared_attributes, inferred_attributes = _class_attributes(node)
     expected_attributes = tuple(dict.fromkeys((*declared_attributes, *inferred_attributes)))
     documented_attributes = _section_names(parsed, "Attributes", _NAMED_ENTRY_PATTERN)
 
-    if "ETD109" in select and documented_attributes != expected_attributes:
+    if "ETD109" in select and not _is_typed_dict(node) and documented_attributes != expected_attributes:
         severity = Severity.ERROR if declared_attributes else Severity.WARNING
         diagnostics.append(_diagnostic(path, node.lineno, "ETD109", f"documented attributes {documented_attributes!r} do not match detected public attributes {expected_attributes!r}.", severity=severity))
 
@@ -580,7 +601,7 @@ def _validate_class(source: str, parsed: _ParsedDocstring, node: ast.ClassDef, *
     return diagnostics
 
 
-def _analyze_callable(source: str, node: ast.FunctionDef | ast.AsyncFunctionDef, *, path: str, select: frozenset[str], method: bool, short_function_lines: int, mutations: frozenset[str] | None = None, property_method: bool = False) -> list[Violation]:
+def _analyze_callable(source: str, node: ast.FunctionDef | ast.AsyncFunctionDef, *, path: str, select: frozenset[str], method: bool, short_function_lines: int, mutations: tuple[str, ...] | None = None, property_method: bool = False) -> list[Violation]:
     parsed, diagnostics = _parse_docstring(source, node, path=path, select=select)
 
     if parsed is None:
@@ -598,7 +619,7 @@ def _analyze_callable(source: str, node: ast.FunctionDef | ast.AsyncFunctionDef,
     return diagnostics
 
 
-def _analyze_class(source: str, node: ast.ClassDef, *, path: str, select: frozenset[str], short_function_lines: int) -> list[Violation]:
+def _analyze_class(source: str, node: ast.ClassDef, *, path: str, select: frozenset[str], short_function_lines: int, skip_private_functions: bool) -> list[Violation]:
     parsed, diagnostics = _parse_docstring(source, node, path=path, select=select)
 
     if parsed is None:
@@ -606,20 +627,20 @@ def _analyze_class(source: str, node: ast.ClassDef, *, path: str, select: frozen
             diagnostics.append(_diagnostic(path, node.lineno, "ETD101", f"public class {node.name!r} has no docstring.", severity=Severity.WARNING))
     else:
         diagnostics.extend(_validate_structure(parsed, node, path=path, select=select))
-        diagnostics.extend(_validate_class(source, parsed, node, path=path, select=select, short_function_lines=short_function_lines))
+        diagnostics.extend(_validate_class(source, parsed, node, path=path, select=select, short_function_lines=short_function_lines, skip_private_functions=skip_private_functions))
 
     mutation_summaries = _mutation_summaries(node)
 
-    for method in _public_methods(node):
+    for method in _public_methods(node, skip_private_functions=skip_private_functions):
         diagnostics.extend(_analyze_callable(source, method, path=path, select=select, method=True, short_function_lines=short_function_lines, mutations=mutation_summaries.get(method.name)))
 
-    for property_node in _public_properties(node):
+    for property_node in _public_properties(node, skip_private_functions=skip_private_functions):
         diagnostics.extend(_analyze_callable(source, property_node, path=path, select=select, method=True, short_function_lines=short_function_lines, property_method=True))
 
     return diagnostics
 
 
-def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozenset[str], short_function_lines: int) -> list[Violation]:
+def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozenset[str], short_function_lines: int, skip_private_files: bool, skip_private_functions: bool, skip_private_classes: bool) -> list[Violation]:
     """---
     Check public docstrings against the selected documentation rules.
 
@@ -629,6 +650,9 @@ def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozen
     - path: `str` — The displayed source path.
     - select: `frozenset[str]` — The selected rule codes.
     - short_function_lines: `int` — The maximum implementation lines which may omit multiline documentation sections.
+    - skip_private_files: `bool` — Whether to skip docstring checks in single-underscore-prefixed files.
+    - skip_private_functions: `bool` — Whether to skip docstring checks for underscore-prefixed functions and methods.
+    - skip_private_classes: `bool` — Whether to skip docstring checks for underscore-prefixed classes.
 
     #### Returns
     - `list[Violation]` — The detected documentation diagnostics.
@@ -636,10 +660,13 @@ def check_docstrings(source: str, tree: ast.Module, *, path: str, select: frozen
 
     diagnostics: list[Violation] = []
 
+    if skip_private_files and _is_private_file(path):
+        return diagnostics
+
     for statement in tree.body:
-        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and not statement.name.startswith("_"):
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and (not skip_private_functions or not statement.name.startswith("_")):
             diagnostics.extend(_analyze_callable(source, statement, path=path, select=select, method=False, short_function_lines=short_function_lines))
-        elif isinstance(statement, ast.ClassDef) and not statement.name.startswith("_"):
-            diagnostics.extend(_analyze_class(source, statement, path=path, select=select, short_function_lines=short_function_lines))
+        elif isinstance(statement, ast.ClassDef) and (not skip_private_classes or not statement.name.startswith("_")):
+            diagnostics.extend(_analyze_class(source, statement, path=path, select=select, short_function_lines=short_function_lines, skip_private_functions=skip_private_functions))
 
     return sorted(diagnostics, key=lambda diagnostic: (diagnostic.line, diagnostic.code, diagnostic.message))

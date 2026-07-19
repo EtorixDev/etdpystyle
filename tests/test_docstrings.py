@@ -499,6 +499,7 @@ class Example:
         value: int = 1
         values = []
         values.append(value)
+        del value
         self.external()
 '''
 
@@ -692,3 +693,102 @@ def value() -> int:
 def test_negative_short_function_thresholds_are_rejected() -> None:
     with pytest.raises(ValueError, match="greater than or equal to zero"):
         check_source("value = 1\n", short_function_lines=-1)
+
+
+def test_private_file_function_and_class_settings_default_to_skipping() -> None:
+    source = '''\
+def public() -> None:
+    pass
+
+def _private() -> None:
+    pass
+
+class Public:
+    """A public class."""
+
+    def _private(self) -> None:
+        pass
+
+class _Private:
+    pass
+'''
+
+    assert check_source(source, path="package/_module.py", select="ETD101") == []
+    assert [diagnostic.message for diagnostic in check_source(source, path="package/__init__.py", select="ETD101")] == ["public callable 'public' has no docstring."]
+    assert [diagnostic.message for diagnostic in check_source(source, path="package/__main__.py", select="ETD101")] == ["public callable 'public' has no docstring."]
+    assert [diagnostic.message for diagnostic in check_source(source, select="ETD101", skip_private_functions=False)] == ["public callable 'public' has no docstring.", "public callable '_private' has no docstring.", "public callable '_private' has no docstring."]
+    assert [diagnostic.message for diagnostic in check_source(source, select="ETD101", skip_private_classes=False)] == ["public callable 'public' has no docstring.", "public class '_Private' has no docstring."]
+    assert check_source(source, path="package/_module.py", select="ETD101", skip_private_files=False)
+
+
+def test_method_and_property_inventories_are_order_independent_but_reject_duplicates() -> None:
+    source = '''\
+class Example:
+    """
+    An example.
+
+    #### Properties
+    - second: `str` — The second property.
+    - first: `str` — The first property.
+
+    #### Methods
+    - `second_method()` — Run second.
+    - `first_method()` — Run first.
+    """
+
+    @property
+    def first(self) -> str:
+        """Get the first property."""
+        return "first"
+
+    @property
+    def second(self) -> str:
+        """Get the second property."""
+        return "second"
+
+    def first_method(self) -> None:
+        """Run first."""
+
+    def second_method(self) -> None:
+        """Run second."""
+'''
+
+    duplicate = source.replace("- `first_method()` — Run first.", "- `second_method()` — Run second again.")
+
+    assert doc_diagnostics(source, "ETD108") == []
+    assert codes(duplicate, "ETD108") == ["ETD108"]
+
+
+def test_inferred_attributes_preserve_source_order() -> None:
+    source = '''\
+class Example:
+    """---
+    An example.
+
+    #### Attributes
+    - first: `str` — The first value.
+    - second: `str` — The second value.
+    - third: `str` — The third value.
+    """
+
+    def __init__(self) -> None:
+        self.first = "first"
+        self.second = "second"
+        self.first = "updated"
+        self.third = "third"
+'''
+
+    assert doc_diagnostics(source, "ETD109") == []
+
+
+@pytest.mark.parametrize("base", ["TypedDict", "typing.TypedDict"])
+def test_typed_dict_keys_are_not_class_attributes(base: str) -> None:
+    source = f'''\
+class Metadata({base}):
+    """Known metadata options."""
+
+    PAGE_TITLE: str
+    PAGE_DESCRIPTION: str
+'''
+
+    assert doc_diagnostics(source, "ETD109") == []
