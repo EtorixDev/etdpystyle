@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.10"
 
 [options]
-exclude-newer = "2026-07-04T07:14:35.467989109Z"
+exclude-newer = "2026-07-05T04:08:59.844887766Z"
 exclude-newer-span = "P2W"
 
 [[package]]
@@ -120,7 +120,7 @@ toml = [
 
 [[package]]
 name = "etdpystyle"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 
 [package.dev-dependencies]

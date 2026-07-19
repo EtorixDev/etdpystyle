@@ -2,28 +2,55 @@
 
 An opinionated style enforcer for Python.
 
-## Statement Spacing
+## Rules
 
-`ETD001` reports a missing required empty line. A separator is required when either adjacent statement spans multiple lines and between adjacent `if` statements. Inside functions, `return`, `raise`, `break`, and `continue` require a separator when another statement precedes them in the same block. A terminal statement that is the block's only statement may remain flush with the block header.
+With no `--select` option, every rule is enabled. Pass `--select ETD001,ETD103` to run only specific rules.
+
+### Statement Spacing
+
+- `ETD001` reports a missing required empty line. A separator is required around multiline statements, between adjacent `if` statements, before terminal control-flow statements after other logic, after multiline-content docstrings, and at assertion-group boundaries.
+- `ETD002` reports one unnecessary empty line between one-line statements inside a function.
+- `ETD003` reports multiple empty lines between adjacent statements inside a function.
+
+Consecutive imports and consecutive assertions may remain grouped. Top-level and class-body spacing is unaffected by `ETD002` and `ETD003`.
+
+### Docstrings
+
+Docstring rules inspect public module-level functions, classes, and direct public class members. Names beginning with `_` are exempt. Missing docstrings and uncertain inferences are warnings. Deterministic format or inventory mismatches are errors.
+
+- `ETD101` warns when a public callable or class has no docstring.
+- `ETD102` enforces multiline docstring framing. The `---` marker is required when an `Arguments` or `Attributes` section exists and optional otherwise. When present, it must immediately follow the opening `"""`. Without it, the opening delimiter remains alone and the description begins on the next line.
+- `ETD103` enforces summaries, section names and order, blank lines before sections, entry formats, punctuation, and fenced Python examples.
+- `ETD104` requires `Arguments` to match a callable's public signature names and order, and warns about detectable type or default mismatches.
+- `ETD105` requires `Returns` or `Yields` when a value return or generator can be detected.
+- `ETD106` warns when explicit `raise` statements are not covered by `Raises`.
+- `ETD107` warns when detected `self` or `cls` mutation is not covered by `Updates`.
+- `ETD108` requires a class's `Methods` and `Properties` inventories to match its public members.
+- `ETD109` requires declared public class attributes to match `Attributes`. Attributes inferred only from assignments produce warnings.
+
+Callable sections use this order when present: `Arguments`, `Returns`, `Yields`, `Updates`, `Raises`, `Example`. Class sections use: `Attributes`, `Properties`, `Methods`, `Raises`, `Example`.
+
+Functions with five or fewer implementation lines may use a one-line docstring without the otherwise-required `Arguments`, `Returns`, `Yields`, `Updates`, or `Raises` sections. The docstring, blank lines, and comment-only lines do not count toward the limit. Missing docstrings are still reported, and any sections which are present are fully validated. Set `--short-function-lines 0` to disable the exemption or pass another non-negative limit.
 
 ```python
-result = function_call(
-    first_argument,
-    second_argument,
-)
-
-next_result = 1
+def convert(value: str) -> int:
+    """Convert a string to an integer."""
+    return int(value)
 ```
 
-A docstring requires an empty line after it unless the content it documents consists of exactly one one-line statement. The docstring's own length does not affect this decision. A single-line documented body may be either flush with its docstring or separated by one empty line.
+A section-free docstring and a docstring whose sections do not include `Arguments` or `Attributes` omit the marker:
 
-Inside functions, consecutive `assert` statements form a group. The group requires one empty line at each boundary with non-assertion statements, while assertions within the group remain flush. A lone assertion may remain flush when it is the only statement in its block.
+```python
+def current_value() -> int:
+    """
+    Get the current value.
 
-`ETD002` reports one unnecessary empty line between two one-line statements inside a function. It applies within nested blocks in functions, but not at module or class scope.
+    #### Returns
+    - The current value.
+    """
 
-`ETD003` reports multiple empty lines between adjacent statements inside a function. It supersedes `ETD002` so one source gap produces only one violation. Top-level and class spacing is unaffected.
-
-Consecutive imports may remain together. Comments do not count as empty lines.
+    return 1
+```
 
 ## Installation And Usage
 
@@ -36,18 +63,21 @@ etdpystyle src tests scripts
 
 With no paths, `etdpystyle` checks the current directory recursively. It skips common generated or dependency directories such as `.git`, `.venv`, `.ruff_cache`, `build`, and `dist`.
 
-Exit status `0` means the check passed, `1` means style violations were found, and `2` means a path, source, or usage error prevented the check.
+Use `--short-function-lines N` to configure the short-function limit for a command.
+
+Warnings are printed but do not fail the command by default. Pass `--warnings-as-errors` to make them fail. Exit status `0` means the check passed, `1` means a failing diagnostic was found, and `2` means invalid input prevented the check.
 
 ## Python API
 
 ```python
-from etdpystyle import check_paths, check_source
+from etdpystyle import Severity, check_paths, check_source
 
-violations = check_paths(["src", "tests"])
-source_violations = check_source("value = 1\n", path="example.py")
+diagnostics = check_paths(["src", "tests"], short_function_lines=5)
+spacing = check_source("value = 1\n", path="example.py", select="ETD001,ETD002,ETD003")
+errors = [diagnostic for diagnostic in diagnostics if diagnostic.severity is Severity.ERROR]
 ```
 
-Violations are immutable structured objects and have the same printable form used by the command-line interface.
+Diagnostics are immutable structured objects and use the same printable form as the command-line interface.
 
 ## Development
 

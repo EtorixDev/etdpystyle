@@ -4,7 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from etdpystyle import Violation, check_file, check_paths, check_source, iter_python_files
+from etdpystyle import SPACING_RULES, Violation, check_file, check_paths, check_source, iter_python_files
+
+
+def check_spacing(source: str, *, path: str = "<string>") -> list[Violation]:
+    return check_source(source, path=path, select=SPACING_RULES)
 
 
 def test_multiline_left_statement_requires_an_empty_line() -> None:
@@ -15,8 +19,8 @@ value = call(
 next_value = 1
     """
 
-    assert check_source(source, path="example.py") == [Violation("example.py", 4, "ETD001", "expected an empty line between Assign ending at line 3 and Assign")]
-    assert str(check_source(source, path="example.py")[0]) == ("example.py:4: ETD001 expected an empty line between Assign ending at line 3 and Assign")
+    assert check_spacing(source, path="example.py") == [Violation("example.py", 4, "ETD001", "expected an empty line between Assign ending at line 3 and Assign")]
+    assert str(check_spacing(source, path="example.py")[0]) == ("example.py:4: ETD001 expected an empty line between Assign ending at line 3 and Assign")
 
 
 def test_multiline_right_statement_requires_an_empty_line() -> None:
@@ -27,7 +31,7 @@ next_value = call(
 )
 """
 
-    assert check_source(source)[0].line == 2
+    assert check_spacing(source)[0].line == 2
 
 
 def test_adjacent_if_statements_require_an_empty_line() -> None:
@@ -38,7 +42,7 @@ if second:
     pass
 """
 
-    assert check_source(source)[0].code == "ETD001"
+    assert check_spacing(source)[0].code == "ETD001"
 
 
 @pytest.mark.parametrize(
@@ -50,7 +54,7 @@ if second:
     ],
 )
 def test_intentional_exceptions_and_valid_spacing_pass(source: str) -> None:
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_decorators_are_included_in_statement_start_lines() -> None:
@@ -61,7 +65,7 @@ def example():
     pass
 """
 
-    assert check_source(source)[0].line == 2
+    assert check_spacing(source)[0].line == 2
 
 
 def test_comments_do_not_count_as_empty_lines() -> None:
@@ -73,7 +77,7 @@ value = call(
 next_value = 1
 """
 
-    assert check_source(source)[0].line == 5
+    assert check_spacing(source)[0].line == 5
 
 
 def test_etd002_rejects_one_empty_line_between_one_line_statements_in_functions() -> None:
@@ -84,7 +88,7 @@ def example() -> None:
     second = 2
 """
 
-    assert check_source(source) == [
+    assert check_spacing(source) == [
         Violation(
             "<string>",
             4,
@@ -102,7 +106,7 @@ def example() -> None:
     ],
 )
 def test_etd002_does_not_apply_outside_functions(source: str) -> None:
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_etd002_applies_to_nested_statement_lists_inside_functions() -> None:
@@ -114,7 +118,7 @@ def example(condition: bool) -> None:
         second = 2
 """
 
-    assert check_source(source)[0].code == "ETD002"
+    assert check_spacing(source)[0].code == "ETD002"
 
 
 def test_etd003_supersedes_etd002_for_multiple_empty_lines_in_functions() -> None:
@@ -126,7 +130,7 @@ def example() -> None:
     second = 2
 """
 
-    violations = check_source(source)
+    violations = check_spacing(source)
 
     assert [violation.code for violation in violations] == ["ETD003"]
     assert "found 2" in violations[0].message
@@ -140,7 +144,7 @@ def example() -> None:
     ],
 )
 def test_etd003_does_not_apply_outside_functions(source: str) -> None:
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_final_returns_require_one_empty_line_after_preceding_logic() -> None:
@@ -157,8 +161,8 @@ def example() -> int:
     return value
 """
 
-    assert check_source(missing)[0].code == "ETD001"
-    assert check_source(valid) == []
+    assert check_spacing(missing)[0].code == "ETD001"
+    assert check_spacing(valid) == []
 
 
 def test_a_return_that_is_the_only_statement_in_its_block_can_be_flush() -> None:
@@ -168,7 +172,7 @@ def example(condition: bool) -> int | None:
         return 1
 """
 
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_final_returns_inside_nested_blocks_require_a_separator_after_logic() -> None:
@@ -179,7 +183,7 @@ def example(condition: bool) -> int | None:
         return value
 """
 
-    assert check_source(source)[0].code == "ETD001"
+    assert check_spacing(source)[0].code == "ETD001"
 
 
 @pytest.mark.parametrize(
@@ -190,7 +194,7 @@ def example(condition: bool) -> int | None:
 def test_docstrings_allow_flush_or_one_empty_line_before_one_line_content(docstring: str, separator: str) -> None:
     source = f"def example() -> int:\n    {docstring}\n{separator}    return 1\n"
 
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 @pytest.mark.parametrize(
@@ -203,15 +207,15 @@ def test_docstrings_allow_flush_or_one_empty_line_before_one_line_content(docstr
 def test_docstrings_require_an_empty_line_before_multiline_content(content: str) -> None:
     source = f'def example() -> int:\n    """Docs."""\n{content}'
 
-    assert check_source(source)[0].code == "ETD001"
+    assert check_spacing(source)[0].code == "ETD001"
 
 
 def test_docstring_spacing_uses_the_same_content_rule_for_modules_and_classes() -> None:
     module = '"""Docs."""\nfirst = 1\nsecond = 2\n'
     class_body = 'class Example:\n    """Docs."""\n    first = 1\n    second = 2\n'
 
-    assert check_source(module)[0].code == "ETD001"
-    assert check_source(class_body)[0].code == "ETD001"
+    assert check_spacing(module)[0].code == "ETD001"
+    assert check_spacing(class_body)[0].code == "ETD001"
 
 
 def test_multiple_empty_lines_after_a_function_docstring_are_etd003() -> None:
@@ -223,7 +227,7 @@ def example() -> int:
     return 1
 """
 
-    assert [violation.code for violation in check_source(source)] == ["ETD003"]
+    assert [violation.code for violation in check_spacing(source)] == ["ETD003"]
 
 
 def test_assertion_runs_require_boundaries_from_other_statements() -> None:
@@ -245,8 +249,8 @@ def example() -> None:
     value = 2
 """
 
-    assert [violation.code for violation in check_source(missing)] == ["ETD001", "ETD001"]
-    assert check_source(valid) == []
+    assert [violation.code for violation in check_spacing(missing)] == ["ETD001", "ETD001"]
+    assert check_spacing(valid) == []
 
 
 def test_consecutive_assertions_stay_grouped_even_when_one_is_multiline() -> None:
@@ -267,8 +271,8 @@ def example(value: int) -> None:
     assert value < 2
 """
 
-    assert check_source(flush) == []
-    assert [violation.code for violation in check_source(separated)] == ["ETD002"]
+    assert check_spacing(flush) == []
+    assert [violation.code for violation in check_spacing(separated)] == ["ETD002"]
 
 
 def test_an_assertion_that_is_the_only_statement_in_its_block_can_be_flush() -> None:
@@ -278,7 +282,7 @@ def example(condition: bool) -> None:
         assert condition
 """
 
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 @pytest.mark.parametrize(
@@ -289,7 +293,7 @@ def example(condition: bool) -> None:
     ],
 )
 def test_assertion_boundaries_do_not_apply_outside_functions(source: str) -> None:
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_a_single_assertion_can_be_flush_with_its_docstring() -> None:
@@ -299,7 +303,7 @@ def example(value: int) -> None:
     assert value
 """
 
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 @pytest.mark.parametrize(
@@ -312,7 +316,7 @@ def example(value: int) -> None:
     ],
 )
 def test_terminal_control_transfer_requires_a_separator_after_logic(source: str) -> None:
-    assert [violation.code for violation in check_source(source)] == ["ETD001"]
+    assert [violation.code for violation in check_spacing(source)] == ["ETD001"]
 
 
 @pytest.mark.parametrize(
@@ -325,11 +329,11 @@ def test_terminal_control_transfer_requires_a_separator_after_logic(source: str)
     ],
 )
 def test_terminal_control_transfer_can_be_flush_as_the_only_statement_in_a_block(source: str) -> None:
-    assert check_source(source) == []
+    assert check_spacing(source) == []
 
 
 def test_terminal_control_transfer_policy_is_function_scoped() -> None:
-    assert check_source("value = 1\nraise RuntimeError\n") == []
+    assert check_spacing("value = 1\nraise RuntimeError\n") == []
 
 
 def test_file_discovery_checks_directories_files_exclusions_and_duplicates(tmp_path: Path) -> None:

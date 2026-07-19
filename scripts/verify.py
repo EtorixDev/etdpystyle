@@ -5,10 +5,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from etdpystyle import check_paths
+from etdpystyle import DOCSTRING_RULES, SPACING_RULES, Severity, check_paths
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PYTHON_ROOTS = (PROJECT_ROOT / "src", PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests")
+SOURCE_ROOT = PROJECT_ROOT / "src"
+PYTHON_ROOTS = (SOURCE_ROOT, PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests")
 
 
 def run(command: list[str]) -> None:
@@ -23,10 +24,16 @@ def main() -> None:
     for path in iter_python_files():
         py_compile.compile(str(path), doraise=True)
 
-    violations = check_paths(PYTHON_ROOTS, relative_to=PROJECT_ROOT)
+    diagnostics = check_paths(PYTHON_ROOTS, relative_to=PROJECT_ROOT, select=SPACING_RULES)
+    diagnostics.extend(check_paths([SOURCE_ROOT], relative_to=PROJECT_ROOT, select=DOCSTRING_RULES))
 
-    if violations:
-        raise RuntimeError("Statement spacing violations:\n" + "\n".join(map(str, violations)))
+    for diagnostic in diagnostics:
+        print(diagnostic)
+
+    errors = [diagnostic for diagnostic in diagnostics if diagnostic.severity is Severity.ERROR]
+
+    if errors:
+        raise RuntimeError("Style violations were found.")
 
     run([sys.executable, "-m", "ruff", "format", "--check", "."])
     run([sys.executable, "-m", "ruff", "check", "."])
